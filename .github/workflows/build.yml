@@ -1,0 +1,355 @@
+name: Build Spider-Man Attendance APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Android Project & HTML Asset
+        run: |
+          mkdir -p app/src/main/assets
+          mkdir -p app/src/main/java/com/college/attendance
+          mkdir -p app/src/main/res/values
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "CollegeAttendanceSpiderMan"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.college.attendance'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.college.attendance.spidey"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <resources>
+              <string name="app_name">My College Attendance</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:theme="@style/Theme.AppCompat.NoActionBar"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/college/attendance/MainActivity.java
+          package com.college.attendance;
+
+          import android.Manifest;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.util.Base64;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.contract.ActivityResultContracts;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.net.URLDecoder;
+          import java.nio.charset.StandardCharsets;
+
+          public class MainActivity extends AppCompatActivity {
+              private WebView webView;
+              private ValueCallback<Uri[]> fileUploadCallback;
+
+              private final ActivityResultLauncher<Intent> filePickerLauncher =
+                  registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                      if (fileUploadCallback == null) return;
+                      Uri[] results = null;
+                      if (result.getResultCode() == RESULT_OK && result.getData() != null && result.getData().getData() != null) {
+                          results = new Uri[]{ result.getData().getData() };
+                      }
+                      fileUploadCallback.onReceiveValue(results);
+                      fileUploadCallback = null;
+                  });
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);
+                  }
+
+                  webView = new WebView(this);
+                  setContentView(webView);
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setDatabaseEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setAllowContentAccess(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {
+                          runOnUiThread(() -> request.grant(request.getResources()));
+                      }
+
+                      @Override
+                      public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                          if (fileUploadCallback != null) fileUploadCallback.onReceiveValue(null);
+                          fileUploadCallback = callback;
+                          Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                          intent.addCategory(Intent.CATEGORY_OPENABLE);
+                          intent.setType("*/*");
+                          filePickerLauncher.launch(Intent.createChooser(intent, "Select CSV Backup"));
+                          return true;
+                      }
+                  });
+
+                  webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                      try {
+                          if (url.startsWith("data:")) {
+                              String[] parts = url.split(",", 2);
+                              String content = parts[0].contains("base64")
+                                  ? new String(Base64.decode(parts[1], Base64.DEFAULT), StandardCharsets.UTF_8)
+                                  : URLDecoder.decode(parts[1], "UTF-8");
+
+                              File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                              File outFile = new File(downloadsDir, "college-attendance-" + System.currentTimeMillis() + ".csv");
+                              try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                  fos.write(content.getBytes(StandardCharsets.UTF_8));
+                              }
+                              Toast.makeText(this, "Saved to Downloads: " + outFile.getName(), Toast.LENGTH_LONG).show();
+                          }
+                      } catch (Exception e) {
+                          Toast.makeText(this, "Export error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                      }
+                  });
+
+                  webView.loadUrl("file:///android_asset/index.html");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/assets/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+          <title>My College Attendance & Jarvis AI · Spider-Man Edition</title>
+          <style>
+            :root {
+              --bg-deep: #070C1A;
+              --bg-panel: #0D162C;
+              --card: #111D38;
+              --border: #263E70;
+              --ink: #F2F7FF;
+              --muted: #98B0D9;
+              --spidey-red: #E11D48;
+              --spidey-red-bright: #FB7185;
+              --spidey-red-soft: rgba(225, 29, 72, 0.18);
+              --spidey-blue: #2563EB;
+              --spidey-blue-bright: #60A5FA;
+              --spidey-blue-soft: rgba(37, 99, 235, 0.18);
+              --web-white: #E2E8F0;
+              --green: #38BDF8;
+              --green-soft: rgba(56, 189, 248, 0.16);
+              --red: #FB7185;
+              --red-soft: rgba(225, 29, 72, 0.18);
+              --amber: #FBBF24;
+              --amber-soft: rgba(251, 191, 36, 0.16);
+              --shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px rgba(225, 29, 72, 0.14);
+            }
+            * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+            html, body {
+              margin: 0; padding: 0;
+              background: radial-gradient(circle at 50% 0%, #24122B 0%, #0A1329 45%, #050812 100%);
+              background-attachment: fixed;
+              color: var(--ink);
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+              font-size: 14px; line-height: 1.45;
+            }
+            button, input, select, textarea { font-family: inherit; font-size: 13px; }
+            .hidden { display: none !important; }
+
+            /* Subtle Full-Screen Spider-Web Mesh Overlay */
+            .bg-web-mesh {
+              position: fixed;
+              inset: 0;
+              pointer-events: none;
+              z-index: 0;
+              opacity: 0.11;
+              background-image:
+                radial-gradient(circle at 0% 0%, transparent 18%, rgba(255,255,255,0.4) 18.5%, transparent 19%, transparent 34%, rgba(255,255,255,0.35) 34.5%, transparent 35%, transparent 50%, rgba(255,255,255,0.3) 50.5%, transparent 51%),
+                radial-gradient(circle at 100% 100%, transparent 18%, rgba(255,255,255,0.4) 18.5%, transparent 19%, transparent 34%, rgba(255,255,255,0.35) 34.5%, transparent 35%, transparent 50%, rgba(255,255,255,0.3) 50.5%, transparent 51%);
+            }
+
+            /* Center Spider-Man Mask & Hanging Web Backdrop - Clearly Visible */
+            .spidey-center-watermark {
+              position: fixed;
+              top: 50%;
+              left: 50%;
+              transform: translate(-50%, -50%);
+              width: min(370px, 84vw);
+              height: min(410px, 88vw);
+              pointer-events: none;
+              z-index: 0;
+              opacity: 0.34;
+              filter: drop-shadow(0 0 26px rgba(225, 29, 72, 0.6));
+            }
+            #mainApp, #loginScreen { position: relative; z-index: 1; }
+
+            /* Corner Spider-Web Decorations on Cards */
+            .web-card {
+              position: relative;
+              overflow: hidden;
+            }
+            .corner-web-tr {
+              position: absolute;
+              top: -2px;
+              right: -2px;
+              width: 92px;
+              height: 92px;
+              pointer-events: none;
+              opacity: 0.34;
+              z-index: 0;
+            }
+            .corner-web-bl {
+              position: absolute;
+              bottom: -2px;
+              left: -2px;
+              width: 86px;
+              height: 86px;
+              pointer-events: none;
+              opacity: 0.28;
+              z-index: 0;
+            }
+            .web-card > *:not(.corner-web-tr):not(.corner-web-bl) {
+              position: relative;
+              z-index: 1;
+            }
+
+            /* Login Overlay - Spider-Man Red & Blue Citadel */
+            #loginScreen {
+              min-height: 100vh; display: flex; align-items: center; justify-content: center;
+              padding: 20px; background: radial-gradient(circle at 50% 25%, #2B1330 0%, #091226 52%, #040711 100%);
+            }
+            .login-card {
+              width: 100%; max-width: 400px; background: linear-gradient(165deg, rgba(19, 29, 58, 0.92), rgba(10, 16, 34, 0.96));
+              border: 1px solid rgba(225, 29, 72, 0.55); border-radius: 20px;
+              padding: 30px 22px; text-align: center;
+              box-shadow: 0 14px 42px rgba(0,0,0,0.8), 0 0 30px rgba(225, 29, 72, 0.24);
+              position: relative; overflow: hidden;
+            }
+            .login-card::before {
+              content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3.5px;
+              background: linear-gradient(90deg, var(--spidey-blue), var(--spidey-red), #FFFFFF, var(--spidey-red));
+            }
+            .brand-badge {
+              width: 92px; height: 92px; border-radius: 50%; margin: 0 auto 14px;
+              background: radial-gradient(circle, #9F1239 0%, #4C0519 68%, #0F172A 100%);
+              color: #FFFFFF;
+              display: flex; align-items: center; justify-content: center;
+              border: 2.5px solid var(--spidey-red);
+              box-shadow: 0 0 28px rgba(225, 29, 72, 0.7), inset 0 0 14px rgba(255, 255, 255, 0.25);
+            }
+            .login-card h1 {
+              margin: 0 0 6px; font-size: 20px; letter-spacing: 0.5px;
+              text-transform: uppercase; color: #FFFFFF;
+            }
+            .login-card p { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
+            .btn-google {
+              width: 100%; padding: 13px 16px; border-radius: 12px;
+              border: 1px solid var(--spidey-red); background: linear-gradient(135deg, #2A1228, #131F3D);
+              color: #FFFFFF; font-weight: 700; font-size: 14px; cursor: pointer;
+              display:
